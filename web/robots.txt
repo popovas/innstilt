@@ -1,0 +1,6 @@
+# Innstilt: the pages are welcome in search; the train data files are not worth indexing.
+User-agent: *
+Disallow: /data/
+Allow: /
+
+Sitemap: https://innstilt.app/sitemap.xml

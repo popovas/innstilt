@@ -42,4 +42,4 @@ Version 0.5.0, 21 November 2026 (innstilt.app live on GitHub Pages; anonymous co
 
 - Cloudflare → innstilt.app DNS: `TXT _dmarc "v=DMARC1; p=reject;"` (no one can send mail as @innstilt.app).
 - Cloudflare → Security → WAF → Rate limiting: e.g. 20 requests/minute per IP on `innstilt-stats.innstilt.workers.dev/report`.
-- Before launch: remove the `noindex` meta tag.
+- The site is open to search engines (robots.txt keeps /data/ out).
