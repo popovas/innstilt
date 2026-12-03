@@ -1,7 +1,7 @@
 # Google Play – listing and forms (copy-paste)
 
 Files in this folder: `icon-512.png` (store icon), `feature-graphic-no.png` / `-en.png` (1024×500),
-`screenshots/` (1080×2160, made from demo data by `tools/screenshots.py --play`; NO and EN).
+`screenshots/` (1080×1920, made from demo data by `tools/screenshots.py --play`; NO and EN).
 App bundle: `cd app && npm run bundle` → `app/android/app/build/outputs/bundle/release/app-release.aab`.
 
 ## Store settings

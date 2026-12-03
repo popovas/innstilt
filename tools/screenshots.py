@@ -58,9 +58,9 @@ FAKE_APP = """window.Capacitor = { isNativePlatform: () => true, Plugins: { InAp
 
 
 def play_screens(b, lang: str) -> None:
-    """Full phone screens for Google Play: 1080 x 2160 (Play allows at most 2:1)."""
+    """Full phone screens for Google Play: 1080 x 1920 (Play now wants exactly 9:16)."""
     PLAY.mkdir(parents=True, exist_ok=True)
-    ctx = b.new_context(viewport={"width": 411, "height": 822}, device_scale_factor=1080 / 411, has_touch=True, is_mobile=True,
+    ctx = b.new_context(viewport={"width": 405, "height": 720}, device_scale_factor=1080 / 405, has_touch=True, is_mobile=True,
                         locale="nb-NO" if lang == "no" else "en-GB", color_scheme="light")
     ctx.route("https://api.entur.io/journey-planner/**", lambda r: r.fulfill(status=200, content_type="application/json",
               body='{"data":{"stopPlace":{"estimatedCalls":[]}}}'))
