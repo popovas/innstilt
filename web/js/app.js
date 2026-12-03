@@ -8,7 +8,7 @@ import * as stats from './stats.js';
 import { slides as introSlides, picture as introPicture, HELP } from './intro.js';
 
 /* Android app test (Google Play closed test). Empty group link = the tester card stays hidden. */
-const TESTER_GROUP_URL = '';  /* e.g. 'https://groups.google.com/g/innstilt-testere' */
+const TESTER_GROUP_URL = 'https://groups.google.com/g/innstilt-testere';  /* Android closed test: join, then opt in on Play */
 const TESTER_PLAY_URL = 'https://play.google.com/apps/testing/app.innstilt';
 const BUG_REPORTS = true;  /* "report a bug" in the footer while the apps are in testing; false hides it */
 const DONATE_URL = 'https://ko-fi.com/innstilt_team';  /* tips via Ko-fi (no phone number exposed, no requests); empty = hidden */
