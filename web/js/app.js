@@ -741,10 +741,18 @@ function wireSettingsExtras() {
     if (!r.granted) { alert(t('notifyDenied')); return; }
     TW().test({ title: t('notifyTestTitle'), text: t('notifyTestText') });
   });
-  $('#export').onclick = () => {
+  $('#export').onclick = async () => {
+    const name = `innstilt-${core.todayOslo()}.json`;
+    /* in the app the WebView ignores browser downloads: Android's own "save as" picker instead */
+    const save = data.NATIVE ? globalThis.Capacitor?.Plugins?.SaveFile : null;
+    if (save) {
+      try { if ((await save.save({ name, data: store.exportJson() })).saved) alert(t('exportSaved')); }
+      catch { alert(t('exportFailed')); }
+      return;
+    }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([store.exportJson()], { type: 'application/json' }));
-    a.download = `innstilt-${core.todayOslo()}.json`;
+    a.download = name;
     a.click();
   };
   $('#wipe').onclick = () => {
