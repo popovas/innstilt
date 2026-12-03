@@ -850,6 +850,99 @@ async function viewGame(id) {
   stopGame = start($('#game'), { lang: getLang(), back: () => go('trips') });
 }
 
+/* Entur's live data forgets a cancellation an hour or two after the train has gone, and the nightly archive only
+   has the day the next morning. So claimable trains seen live are remembered on the device until then. */
+function rememberLive(items) {
+  const seen = store.get().liveSeen || {};
+  const fresh = items.filter(({ from, to, j, next }) => {
+    const old = seen[store.claimKey(from.id, to.id, j.depMs)];
+    return !old || JSON.stringify(old.j) !== JSON.stringify(j) || (next && JSON.stringify(next) !== JSON.stringify(old.next));
+  });
+  if (!fresh.length) return;
+  store.update(st => {
+    st.liveSeen ||= {};
+    for (const { from, to, j, next } of fresh) {
+      const key = store.claimKey(from.id, to.id, j.depMs);
+      st.liveSeen[key] = { from, to, j, next: next || st.liveSeen[key]?.next || null };
+    }
+  });
+}
+
+/** Live data showed this train running normally after all (a cancellation taken back): stop remembering it. */
+function unrememberLive(keys) {
+  const seen = store.get().liveSeen || {};
+  if (keys.some(k => seen[k])) store.update(st => { for (const k of keys) delete st.liveSeen?.[k]; });
+}
+
+/** Drops remembered trains once the archive has their day (or they are too old to claim). */
+function forgetLive(index, oldest) {
+  const archived = new Set(index?.days || []);
+  const old = Object.entries(store.get().liveSeen || {}).filter(([, e]) => archived.has(e.j.date) || e.j.date < oldest);
+  if (old.length) store.update(st => { for (const [k] of old) delete st.liveSeen[k]; });
+}
+
+/* The claimable trips of one day on the regular routes: from `routeJourneys(from, to)` (live or archive), plus
+   those remembered from live data. Today's live ones are remembered. Returns {items, noTicket}. */
+async function dayItems(day, routeJourneys, partial, now) {
+  const s = store.get();
+  const done = new Set(s.claims.map(c => c.key));
+  const pairs = s.profile.routes.flatMap(r => [[r.a, r.b, r.timesOut], [r.b, r.a, r.timesBack]]);
+  const items = [], seen = new Set(), gone = [];  /* seen: two routes may share a leg */
+  let noTicket = false;
+  const add = (from, to, j, next, times) => {
+    if (!core.claimable(j, now) || !core.nearUsual(j, times)) return;
+    const key = store.claimKey(from.id, to.id, j.depMs);
+    if (done.has(key) || seen.has(key)) return;
+    seen.add(key);
+    if (!core.ticketFor(s.tickets, j.depMs)) { noTicket = true; return; }
+    items.push({ from, to, j, next });
+  };
+  for (const [from, to, times] of pairs) {
+    const js = await routeJourneys(from, to);
+    for (const j of js) {
+      add(from, to, j, j.cancelled && !partial ? core.nextTrain(js, j) : null, times);
+      /* still live and not claimable (anymore): whatever was remembered about it is out of date */
+      if (j.live && j.realtime && !core.claimable(j, now)) gone.push(store.claimKey(from.id, to.id, j.depMs));
+    }
+  }
+  if (gone.length) unrememberLive(gone);
+  if (day === core.todayOslo(now)) rememberLive(items.filter(it => it.j.live));
+  for (const [from, to, times] of pairs) {
+    for (const e of Object.values(store.get().liveSeen || {})) {
+      if (e.j.date === day && e.from.id === from.id && e.to.id === to.id) add(from, to, e.j, e.next, times);
+    }
+  }
+  items.sort((a, b) => a.j.depMs - b.j.depMs);
+  return { items, noTicket };
+}
+
+function daySection(day, items, isToday) {
+  const sec = document.createElement('section');
+  sec.className = 'day';
+  sec.dataset.day = day;
+  sec.innerHTML = `<h2>${esc(fmtDay(day))}${isToday ? ` <span class="pill live">${esc(t('live'))}</span>` : ''}</h2>` + items.map((it, i) => tripHtml(it, `${day}-${i}`)).join('');
+  wireTrips(sec, items);
+  return sec;
+}
+
+/* The Now board found a claimable train the list doesn't show yet (cancelled since the list was built):
+   rebuild today's section in place, without reloading the whole list. */
+async function refreshToday(run) {
+  const today = core.todayOslo();
+  const now = Date.now();
+  const { items } = await dayItems(today, (from, to) => liveForRoute(from, to, now - LIVE_LOOKBACK, now + HOUR).catch(() => []), false, now);
+  if (run !== tripsRun || !$('#trips')) return;
+  const old = $(`#trips section.day[data-day="${today}"]`);
+  if (!items.length) { old?.remove(); return; }
+  const sec = daySection(today, items, true);
+  if (old) old.replaceWith(sec);
+  else {
+    $('#trips .empty')?.remove();
+    const first = $('#trips section.day');
+    if (first) first.before(sec); else $('#trips').appendChild(sec);
+  }
+}
+
 async function viewTrips() {
   const run = ++tripsRun;
   const s = store.get();
@@ -886,11 +979,14 @@ async function viewTrips() {
   const [index, slim] = await Promise.all([data.loadIndex(), data.loadClaimsIndex()]);
   const today = core.todayOslo();
   const oldest = core.addDays(today, -core.CLAIM_DEADLINE_DAYS);
-  const days = (index?.days || []).filter(d => d >= oldest && d < today).sort().reverse();
+  forgetLive(index, oldest);
+  /* archive days, plus days only remembered from live data (yesterday, before the morning's archive run) */
+  const remembered = Object.values(store.get().liveSeen || {}).map(e => e.j.date);
+  const days = [...new Set([...(index?.days || []), ...remembered])].filter(d => d >= oldest && d < today).sort().reverse();
+  const archived = new Set(index?.days || []);
   let failedDays = index ? 0 : -1, liveFailed = false;  /* -1 = the list of days itself failed */
-  const done = new Set(s.claims.map(c => c.key));
-  const pairs = p.routes.flatMap(r => [[r.a, r.b, r.timesOut], [r.b, r.a, r.timesBack]]);
-  let shown = 0, urgent = 0, skipped = new Set();
+  let shown = 0, urgent = 0;
+  const skipped = new Set();
   const sections = [];  /* {sec, day, items}: days whose "next train" lines are filled in afterwards */
 
   /* Today comes live from Entur (real-time info only lasts until about an hour after a train arrives, so
@@ -904,6 +1000,8 @@ async function viewTrips() {
     if (isToday) {
       routeJourneys = (from, to) => liveForRoute(from, to, now - LIVE_LOOKBACK, now + HOUR)
         .catch(() => { liveFailed = true; return []; });
+    } else if (!archived.has(day)) {
+      routeJourneys = async () => [];  /* not archived yet: only what was seen live */
     } else if (slim?.days?.[day]) {
       /* fast path: only the possibly-claimable trains of the day */
       const dayData = { date: day, stops: slim.stops, journeys: slim.days[day] };
@@ -913,31 +1011,18 @@ async function viewTrips() {
       try { dayData = await data.loadDay(day); } catch { failedDays += 1; continue; }
       routeJourneys = async (from, to) => core.journeysForRoute(dayData, from.id, to.id);
     }
-    const partial = !isToday && Boolean(slim?.days?.[day]);  /* no "next train" from the slim list */
-    const items = [], seen = new Set();  /* two routes may share a leg */
-    for (const [from, to, times] of pairs) {
-      const js = await routeJourneys(from, to);
-      for (const j of js) {
-        if (!core.claimable(j, now) || !core.nearUsual(j, times)) continue;
-        const key = store.claimKey(from.id, to.id, j.depMs);
-        if (done.has(key) || seen.has(key)) continue;
-        seen.add(key);
-        if (!core.ticketFor(s.tickets, j.depMs)) { skipped.add(day); continue; }
-        items.push({ from, to, j, next: j.cancelled && !partial ? core.nextTrain(js, j) : null });
-      }
-    }
+    const partial = !isToday && archived.has(day) && Boolean(slim?.days?.[day]);  /* no "next train" from the slim list */
+    const { items, noTicket } = await dayItems(day, routeJourneys, partial, now);
+    if (noTicket) skipped.add(day);
     if (!items.length || run !== tripsRun) continue;
-    items.sort((a, b) => a.j.depMs - b.j.depMs);
     shown += items.length;
     if (core.daysLeft(day) <= core.DEADLINE_WARN_DAYS) urgent += items.length;
-    const sec = document.createElement('section');
-    sec.className = 'day';
-    sec.innerHTML = `<h2>${esc(fmtDay(day))}${isToday ? ` <span class="pill live">${esc(t('live'))}</span>` : ''}</h2>` + items.map((it, i) => tripHtml(it, `${day}-${i}`)).join('');
+    const sec = daySection(day, items, isToday);
     $('#trips').appendChild(sec);
-    wireTrips(sec, items);
     if (partial && items.some(it => it.j.cancelled)) sections.push({ sec, day, items });
   }
   if (run !== tripsRun) return;
+  $('#trips').dataset.ready = '1';
   $('#progress').textContent = (skipped.size ? t('noTicketDay', { n: skipped.size }) + ' ' : '');
   const problems = [failedDays < 0 ? t('dataFailed') : failedDays ? t('daysFailed', { n: failedDays }) : '',
     liveFailed ? t('liveFailedShort') : ''].filter(Boolean);
@@ -1011,7 +1096,7 @@ function tripHtml({ from, to, j, next }, id, action = null) {
     ? `<label class="tk-pick">🎫 <select data-ticket="${esc(id)}" aria-label="${esc(t('whichTicket'))}">${valid.map(v =>
         `<option value="${esc(core.ticketId(v))}">${esc(ticketLabel(v))}</option>`).join('')}</select></label>`
     : valid.length ? `<small class="tk">🎫 ${esc(ticketLabel(valid[0]))}</small>` : '';
-  return `<article class="trip">
+  return `<article class="trip" data-key="${esc(store.claimKey(from.id, to.id, j.depMs))}">
     <div class="when"><strong>${esc(j.dep)}</strong><span>${esc(j.line)}</span></div>
     <div class="what">${esc(from.name.replace(/ stasjon$/, ''))} → ${esc(to.name.replace(/ stasjon$/, ''))} ${statusHtml(j)}${nx}${tk}</div>
     ${action === null && core.daysLeft(j.date) <= core.DEADLINE_WARN_DAYS ? `<small class="deadline">⏳ ${esc(
@@ -1352,7 +1437,7 @@ async function renderNowBoard(run) {
     let act = '';
     if (done.has(key)) act = `<span class="muted small">${esc(t('alreadySent'))}</span>`;
     else if (core.claimable(j, now) && core.ticketFor(s.tickets, j.depMs)) {
-      items.push({ from, to, j });
+      items.push({ from, to, j, key });
       act = `<button class="primary small-btn" data-now="${items.length - 1}">${esc(t('claimBtn'))}</button>`;
     }
     const time = j.depActualMs ?? j.depExpectedMs;
@@ -1378,7 +1463,15 @@ async function renderNowBoard(run) {
   box.classList.toggle('alert', Boolean(nCanc || items.length));
   box.hidden = false;
   box.querySelectorAll('[data-now]').forEach(b => b.addEventListener('click', () => startClaim(items[Number(b.dataset.now)])));
+  /* a train cancelled after the list was built: put it in the list too (once per train; the list may leave it
+     out on purpose, e.g. far from the usual times) */
+  const missing = items.filter(it => !$(`#trips [data-key="${CSS.escape(it.key)}"]`) && !nowTried.has(it.key));
+  if (missing.length && $('#trips')?.dataset.ready) {
+    missing.forEach(it => nowTried.add(it.key));
+    refreshToday(run);
+  }
 }
+const nowTried = new Set();
 
 /** "Most cancelled lines of the month" podium, from public data. */
 async function fillJab() {

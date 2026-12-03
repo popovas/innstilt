@@ -250,19 +250,23 @@ export function eligible(j, threshold = DEFAULT_THRESHOLD) {
   return j.cancelled || (j.delayMin || 0) > threshold;
 }
 
-/** Eligible and claimable now: a cancelled train can be claimed once its departure time has passed. */
+/** Eligible and claimable now: a cancelled train as soon as the cancellation is known (no need to wait for
+    its departure time), a late one once it has actually arrived (delayMin is only set from the real arrival). */
 export function claimable(j, now = Date.now(), threshold = DEFAULT_THRESHOLD) {
-  return eligible(j, threshold) && j.depMs <= now;
+  return eligible(j, threshold) && (j.cancelled || j.depMs <= now);
 }
 
+/** The first train that ran instead of a cancelled one: from its planned time on, including an extra train Vy
+    put in at the same time (a replacement often has the very same planned departure). */
 export function nextTrain(js, j) {
-  return js.find(x => x.depMs > j.depMs && !x.cancelled) || null;
+  return js.find(x => x.depMs >= j.depMs && x.id !== j.id && !x.cancelled) || null;
 }
 
 /** For a cancelled train: how late you'd have arrived on the next one (minutes), or null. */
 export function effectiveDelay(j, next) {
   if (!next) return null;
-  return Math.round(((next.realArrMs ?? next.aimedArrMs) - j.aimedArrMs) / 60000);
+  const arr = next.realArrMs ?? (next.expectedMin != null ? next.aimedArrMs + next.expectedMin * 60000 : next.aimedArrMs);
+  return Math.round((arr - j.aimedArrMs) / 60000);
 }
 
 export function nearUsual(j, times, window = DEFAULT_WINDOW) {
