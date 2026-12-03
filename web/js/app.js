@@ -359,7 +359,7 @@ function viewSetup(first) {
   const tk = s.tickets.length ? s.tickets[s.tickets.length - 1] : { code: '', validFrom: null, validTo: null };
   $('#main').innerHTML = `
     <h1>${esc(first ? t('setupTitle') : t('settingsTitle'))}</h1>
-    ${first && wantsTester() ? testerHtml(false, true) : ''}
+    ${first && offersAndroid() ? testerHtml(false, true) : ''}
     ${first ? `<p class="help">${esc(t('importFirst'))} ${importHtml()}</p>` : ''}
     <div id="noticeBox">${noticeHtml()}</div>
     <form id="setup" class="card" novalidate>
@@ -773,7 +773,8 @@ function supportHtml() {
 
 /** Invitation to the Android app's closed test: join the Google Group, then opt in and install via Play. */
 function testerHtml(dismissable = false, inSetup = false) {
-  const skip = inSetup ? `<p><strong>${esc(t('testerSkipSetup'))}</strong></p>` : '';
+  /* on a computer: Play's website can install the app on the user's phone from there */
+  const skip = inSetup ? `<p><strong>${esc(t(isAndroid() ? 'testerSkipSetup' : 'testerSkipRemote'))}</strong></p>` : '';
   const later = dismissable ? `<div class="actions"><button type="button" id="testerLater">${esc(t('testerNo'))}</button></div>` : '';
   if (PLAY_LIVE) {
     return `<section class="card testercard">
