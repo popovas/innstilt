@@ -190,6 +190,7 @@ details.qa p { margin: 0 0 12px 20px; color: var(--muted); }
 input.caught { outline: 3px solid var(--stripe); background: #e5f7ec; }
 .casecard h1 { font-size: 22px; }
 .trip small.notrun { color: var(--muted); }
+.trip small.repl, .nowlist small.repl { display: block; color: var(--muted); font-size: 12px; }
 details.now > summary { font-weight: 400; }
 details.now > summary small { display: inline; margin-left: 6px; font-size: 12px; }
 details.now .now-body { padding: 0 16px 8px; }

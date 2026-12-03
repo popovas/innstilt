@@ -59,7 +59,9 @@ public class TrainWatch extends Worker {
     static final int LATE_MIN = 30;
     private static final String QUERY =
         "query($id:String!,$t:DateTime!){stopPlace(id:$id){estimatedCalls(startTime:$t,timeRange:10800,numberOfDepartures:200," +
-        "whiteListedModes:[rail],includeCancelledTrips:true){aimedDepartureTime cancellation serviceJourney{id line{publicCode}" +
+        "includeCancelledTrips:true,filters:[{select:[{transportModes:[{transportMode:rail}," +
+        "{transportMode:bus,transportSubModes:[railReplacementBus]}]}]}]){aimedDepartureTime cancellation" +
+        " datedServiceJourney{extraJourney} serviceJourney{id transportMode isReplacement line{publicCode}" +
         " estimatedCalls{quay{stopPlace{id parent{id}}} aimedArrivalTime expectedArrivalTime cancellation realtime}}}}}";
 
     public TrainWatch(@NonNull Context context, @NonNull WorkerParameters params) {
@@ -112,7 +114,7 @@ public class TrainWatch extends Worker {
             for (int c = 0; c < calls.length(); c++) {
                 JSONObject call = calls.getJSONObject(c);
                 JSONObject sj = call.getJSONObject("serviceJourney");
-                if (!sj.getString("id").startsWith("VYG:")) continue;  /* Vy's trains only */
+                if (!sj.getString("id").startsWith("VYG:") || isStandIn(call)) continue;  /* Vy's trains only */
                 ZonedDateTime dep = OffsetDateTime.parse(call.getString("aimedDepartureTime")).atZoneSameInstant(OSLO);
                 if (!closeToUsual(dep, times)) continue;
                 JSONObject arr = arrivalAt(sj.getJSONArray("estimatedCalls"), leg.getString("from"), leg.getString("to"));
@@ -124,6 +126,7 @@ public class TrainWatch extends Worker {
                         OffsetDateTime.parse(arr.getString("expectedArrivalTime"))).toMinutes();
                 }
                 if (!cancelled && lateMin <= lateLimit) continue;
+                String repl = cancelled ? replacement(calls, call, arr, leg.getString("from"), leg.getString("to"), en) : null;
                 String key = sj.getString("id") + "|" + dep.toLocalDate() + "|" + (cancelled ? "c" : "l");
                 if (done.contains(key)) continue;
                 done.add(key);
@@ -133,7 +136,8 @@ public class TrainWatch extends Worker {
                 String title = cancelled
                     ? (en ? "Cancelled: " : "Innstilt: ") + line + " " + hhmm
                     : line + " " + hhmm + (en ? " expected " + lateMin + " min late" : " ventet " + lateMin + " min forsinket");
-                String text = route + (en ? " – tap to claim compensation" : " – trykk for å kreve erstatning");
+                String text = repl != null ? route + " – " + repl
+                    : route + (en ? " – tap to claim compensation" : " – trykk for å kreve erstatning");
                 notify(ctx, key.hashCode(), title, text);
                 shown++;
             }
@@ -143,6 +147,43 @@ public class TrainWatch extends Worker {
         done.removeIf(k -> !k.contains("|" + today + "|") && !k.contains("|" + yesterday + "|"));
         p.edit().putStringSet("notified", done).apply();
         return shown;
+    }
+
+    /** A replacement bus or extra/replacement train: never itself the subject of a notification. */
+    private static boolean isStandIn(JSONObject call) {
+        JSONObject sj = call.optJSONObject("serviceJourney");
+        JSONObject dsj = call.optJSONObject("datedServiceJourney");
+        return sj != null && ("bus".equals(sj.optString("transportMode")) || sj.optBoolean("isReplacement"))
+            || dsj != null && dsj.optBoolean("extraJourney");
+    }
+
+    /** What Vy put in for a cancelled train (same rule as the app's core.replacementFor): a replacement bus, extra
+        train or another train at the very same time, leaving at most 20 min earlier and arriving no more than 30 min
+        after the planned arrival. Returns e.g. "replaced by bus 07:10", or null. */
+    private static String replacement(JSONArray calls, JSONObject cancelled, JSONObject plannedArr, String from, String to, boolean en) {
+        try {
+            OffsetDateTime dep = OffsetDateTime.parse(cancelled.getString("aimedDepartureTime"));
+            OffsetDateTime latest = OffsetDateTime.parse(plannedArr.getString("aimedArrivalTime")).plusMinutes(30);
+            String id = cancelled.getJSONObject("serviceJourney").getString("id");
+            for (int c = 0; c < calls.length(); c++) {
+                JSONObject x = calls.getJSONObject(c);
+                JSONObject sj = x.getJSONObject("serviceJourney");
+                if (sj.getString("id").equals(id) || x.optBoolean("cancellation")) continue;
+                OffsetDateTime xDep = OffsetDateTime.parse(x.getString("aimedDepartureTime"));
+                if (!isStandIn(x) && !xDep.isEqual(dep)) continue;
+                if (xDep.isBefore(dep.minusMinutes(20))) continue;
+                JSONObject a = arrivalAt(sj.getJSONArray("estimatedCalls"), from, to);
+                if (a == null || a.optBoolean("cancellation")) continue;
+                String when = a.optBoolean("realtime") && !a.isNull("expectedArrivalTime") ? a.getString("expectedArrivalTime") : a.getString("aimedArrivalTime");
+                if (OffsetDateTime.parse(when).isAfter(latest)) continue;
+                ZonedDateTime t = xDep.atZoneSameInstant(OSLO);
+                String hhmm = String.format("%02d:%02d", t.getHour(), t.getMinute());
+                boolean bus = "bus".equals(sj.optString("transportMode"));
+                return en ? (bus ? "replaced by bus " : "replaced by train ") + hhmm
+                          : (bus ? "erstattet av buss " : "erstattet av tog ") + hhmm;
+            }
+        } catch (Exception e) { /* odd data: treat as not replaced */ }
+        return null;
     }
 
     private static long minutesFromNow(ZonedDateTime now, String hhmm) {

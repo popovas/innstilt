@@ -900,9 +900,10 @@ async function dayItems(day, routeJourneys, partial, now) {
   for (const [from, to, times] of pairs) {
     const js = await routeJourneys(from, to);
     for (const j of js) {
-      add(from, to, j, j.cancelled && !partial ? core.nextTrain(js, j) : null, times);
+      const replaced = Boolean(core.replacementFor(js, j));  /* a bus or extra train got people there in time */
+      if (!replaced) add(from, to, j, j.cancelled && !partial ? core.nextTrain(js, j) : null, times);
       /* still live and not claimable (anymore): whatever was remembered about it is out of date */
-      if (j.live && j.realtime && !core.claimable(j, now)) gone.push(store.claimKey(from.id, to.id, j.depMs));
+      if (j.live && j.realtime && (replaced || !core.claimable(j, now))) gone.push(store.claimKey(from.id, to.id, j.depMs));
     }
   }
   if (gone.length) unrememberLive(gone);
@@ -1059,18 +1060,30 @@ async function fillNextTrainsDay({ sec, day, items }, run) {
   try { full = await data.loadDay(day); } catch { return; }
   if (run !== tripsRun || !sec.isConnected) return;
   const done = new Set(store.get().claims.map(c => c.key));
-  const left = items.filter(it => !done.has(store.claimKey(it.from.id, it.to.id, it.j.depMs)));
+  let left = items.filter(it => !done.has(store.claimKey(it.from.id, it.to.id, it.j.depMs)));
+  const replaced = new Set();
   for (const it of left) {
     if (!it.j.cancelled) continue;
     const js = core.journeysForRoute(full, it.from.id, it.to.id);
     const same = js.find(x => x.depMs === it.j.depMs && x.line === it.j.line);
+    if (same && core.replacementFor(js, same)) { replaced.add(it); continue; }  /* the slim list has no extras */
     it.next = same ? core.nextTrain(js, same) : null;
   }
+  left = left.filter(it => !replaced.has(it));
+  if (!left.length) { sec.remove(); return; }
   sec.innerHTML = `<h2>${esc(fmtDay(day))}</h2>` + left.map((it, i) => tripHtml(it, `${day}-${i}`)).join('');
   wireTrips(sec, left);
 }
 
-function statusHtml(j) {
+/** "Replaced by bus 07:30, arriving 08:20" for a cancelled train Vy put something in for. */
+function replacedHtml(r) {
+  const arr = core.formatEu(r.realArrMs ?? (r.expectedMin != null ? r.aimedArrMs + r.expectedMin * 60000 : r.aimedArrMs))[1];
+  return `<small class="repl">${esc(t(r.bus ? 'replacedBus' : 'replacedTrain', { time: r.dep, arr }))}</small>`;
+}
+
+function statusHtml(j, repl = null) {
+  if (j.bus) return `<span class="badge quiet">🚌 ${esc(t('replBus'))}</span>`;
+  if (j.cancelled && repl) return `<span class="badge quiet">${esc(t('cancelled'))}</span>${replacedHtml(repl)}`;
   if (j.notRun) return `<span class="badge bad">${esc(t('notRun'))}</span><small class="notrun">${esc(t('notRunHelp'))}</small>`;
   if (j.cancelled) return `<span class="badge bad">${esc(t('cancelled'))}</span>`;
   if (j.delayMin === null && j.expectedMin != null) {
@@ -1086,7 +1099,7 @@ function statusHtml(j) {
 }
 
 /** `action` replaces the claim button (e.g. "sent ✓") when the trip can't be claimed. */
-function tripHtml({ from, to, j, next }, id, action = null) {
+function tripHtml({ from, to, j, next, repl }, id, action = null) {
   const nx = next ? `<small>${esc(t('nextTrain', {
     line: next.line, time: next.dep, min: core.effectiveDelay(j, next) }))}</small>` : '';
   /* With several tickets, show which one the claim uses; if more than one was valid then, let the user pick. */
@@ -1098,7 +1111,7 @@ function tripHtml({ from, to, j, next }, id, action = null) {
     : valid.length ? `<small class="tk">🎫 ${esc(ticketLabel(valid[0]))}</small>` : '';
   return `<article class="trip" data-key="${esc(store.claimKey(from.id, to.id, j.depMs))}">
     <div class="when"><strong>${esc(j.dep)}</strong><span>${esc(j.line)}</span></div>
-    <div class="what">${esc(from.name.replace(/ stasjon$/, ''))} → ${esc(to.name.replace(/ stasjon$/, ''))} ${statusHtml(j)}${nx}${tk}</div>
+    <div class="what">${esc(from.name.replace(/ stasjon$/, ''))} → ${esc(to.name.replace(/ stasjon$/, ''))} ${statusHtml(j, repl)}${repl ? '' : nx}${tk}</div>
     ${action === null && core.daysLeft(j.date) <= core.DEADLINE_WARN_DAYS ? `<small class="deadline">⏳ ${esc(
       core.daysLeft(j.date) <= 0 ? t('lastDay') : t('daysLeft', { n: core.daysLeft(j.date) }))}</small>` : ''}
     ${action === null ? `<div class="acts"><button class="primary" data-claim="${esc(id)}">${esc(t('claimBtn'))}</button>
@@ -1210,10 +1223,11 @@ async function findOther(q) {
   if (!js.length) return say(t('otherNone'));
   const s = store.get();
   const done = new Set(s.claims.map(c => c.key));
-  const items = js.map(j => ({ from: q.from, to: q.to, j, next: j.cancelled ? core.nextTrain(all, j) : null }));
-  const action = ({ j }) => {
+  const items = js.map(j => ({ from: q.from, to: q.to, j, next: j.cancelled ? core.nextTrain(all, j) : null,
+    repl: core.replacementFor(all, j) }));
+  const action = ({ j, repl }) => {
     if (done.has(store.claimKey(q.from.id, q.to.id, j.depMs))) return t('alreadySent');
-    if (j.cancelled && j.depMs > Date.now()) return t('notYet');
+    if (repl) return t('replacedNone');
     if (j.delayMin === null && j.expectedMin > core.DEFAULT_THRESHOLD) return t('whenArrived');
     if (!core.eligible(j)) return '';
     if (!core.ticketFor(s.tickets, j.depMs)) return t('noTicket');
@@ -1412,7 +1426,8 @@ async function renderNowBoard(run) {
   for (const [from, to] of pairs) {
     let js;
     try { js = await liveForRoute(from, to, now - NOW_BACK, now + NOW_AHEAD); } catch { failed = true; continue; }
-    rows.push(...js.filter(j => j.depMs >= now - NOW_BACK && j.depMs <= now + NOW_AHEAD).map(j => ({ from, to, j })));
+    rows.push(...js.filter(j => j.depMs >= now - NOW_BACK && j.depMs <= now + NOW_AHEAD)
+      .map(j => ({ from, to, j, repl: core.replacementFor(js, j) })));
   }
   if (run !== tripsRun) return;
   /* in the order trains actually leave (a late train moves down), the last few gone ones first */
@@ -1424,19 +1439,20 @@ async function renderNowBoard(run) {
   if (!rows.length && !failed) { box.hidden = true; return; }
   const done = new Set(s.claims.map(c => c.key));
   const items = [];
-  const html = rows.map(({ from, to, j }) => {
+  const html = rows.map(({ from, to, j, repl }) => {
     const key = store.claimKey(from.id, to.id, j.depMs);
     const departed = j.depActualMs !== null || (j.depExpectedMs ?? j.depMs) < now;
     let status;
-    if (j.cancelled) status = `<span class="badge bad">${esc(t('cancelled'))}</span>`;
+    if (j.cancelled) status = repl ? statusHtml(j, repl) : `<span class="badge bad">${esc(t('cancelled'))}</span>`;
     else if (!j.realtime) status = `<span class="badge quiet">${esc(t('planned'))}</span>`;
     else if (!departed) status = j.depDelayMin >= 1
       ? `<span class="badge ${j.depDelayMin > core.DEFAULT_THRESHOLD ? 'warn' : 'quiet'}">${esc(t('depLate', { min: j.depDelayMin }))}</span>`
       : `<span class="badge quiet">${esc(t('onTime'))}</span>`;
-    else status = statusHtml(j);
+    else status = statusHtml({ ...j, bus: false });
+    if (j.bus && !j.cancelled) status = `<span class="badge quiet">🚌 ${esc(t('replBus'))}</span> ${status}`;
     let act = '';
     if (done.has(key)) act = `<span class="muted small">${esc(t('alreadySent'))}</span>`;
-    else if (core.claimable(j, now) && core.ticketFor(s.tickets, j.depMs)) {
+    else if (!repl && core.claimable(j, now) && core.ticketFor(s.tickets, j.depMs)) {
       items.push({ from, to, j, key });
       act = `<button class="primary small-btn" data-now="${items.length - 1}">${esc(t('claimBtn'))}</button>`;
     }
@@ -1448,7 +1464,7 @@ async function renderNowBoard(run) {
       <span class="na">${act}</span></li>`;
   }).join('');
   /* folded with a summary; opens by itself only when something is wrong, unless the user chose otherwise */
-  const nCanc = rows.filter(r => r.j.cancelled).length;
+  const nCanc = rows.filter(r => r.j.cancelled && !r.repl).length;  /* replaced ones are no alarm */
   const nLate = rows.filter(r => !r.j.cancelled && ((r.j.depDelayMin || 0) >= 5 || (r.j.expectedMin || 0) >= 5 || (r.j.delayMin || 0) >= 5)).length;
   const parts = [t('nowCount', { n: rows.length }), nCanc ? t('nowCancelled', { n: nCanc }) : '', nLate ? t('nowLate', { n: nLate }) : ''].filter(Boolean);
   box.querySelector('summary').innerHTML = `<span>🚉 <strong>${esc(t('nowTitle'))}:</strong> ${esc(parts.join(' · '))}

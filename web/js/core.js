@@ -217,7 +217,8 @@ const stationOf = call => call.quay?.stopPlace?.parent?.id || call.quay?.stopPla
     or isn't Vy's (live data has every operator; the archive files hold only the Vy group, ids "VYG:...").
     delayMin is set only once the train has actually arrived; while it runs, expectedMin holds the forecast. */
 export function liveJourney(c, fromId, toId) {
-  if (!c.serviceJourney?.id?.startsWith('VYG:')) return null;  /* Vy's trains only (not SJ, Go-Ahead, Flytoget) */
+  const bus = c.serviceJourney?.transportMode === 'bus';  /* a replacement bus ("buss for tog"), any operator */
+  if (!bus && !c.serviceJourney?.id?.startsWith('VYG:')) return null;  /* Vy's trains only (not SJ, Go-Ahead, Flytoget) */
   const calls = c.serviceJourney?.estimatedCalls || [];
   const ids = calls.map(stationOf);
   const a = ids.indexOf(fromId);
@@ -236,7 +237,8 @@ export function liveJourney(c, fromId, toId) {
     platform: c.quay?.publicCode || '', depActualMs, depExpectedMs, realtime: Boolean(c.realtime),
     depDelayMin: depActualMs !== null ? Math.round((depActualMs - depMs) / 60000)
       : depExpectedMs !== null ? Math.round((depExpectedMs - depMs) / 60000) : null,
-    id: c.serviceJourney.id, line: c.serviceJourney.line?.publicCode || '', live: true, extra: false,
+    id: c.serviceJourney.id, line: c.serviceJourney.line?.publicCode || '', live: true, bus,
+    extra: bus || Boolean(c.datedServiceJourney?.extraJourney || c.serviceJourney.isReplacement),
     dest: (last.parent?.name || last.name || '').replace(/ stasjon$/, ''),
     date: todayOslo(depMs), dep: formatEu(depMs)[1], arr: formatEu(aimedArrMs)[1],
     depMs, aimedArrMs, realArrMs, recorded: realArrMs !== null, cancelled,
@@ -256,17 +258,30 @@ export function claimable(j, now = Date.now(), threshold = DEFAULT_THRESHOLD) {
   return eligible(j, threshold) && (j.cancelled || j.depMs <= now);
 }
 
-/** The first train that ran instead of a cancelled one: from its planned time on, including an extra train Vy
-    put in at the same time (a replacement often has the very same planned departure). */
+/** The first train that ran after a cancelled one, from its planned time on (an extra train Vy put in at the same
+    time counts). Replacement buses are not trains: see replacementFor. */
 export function nextTrain(js, j) {
-  return js.find(x => x.depMs >= j.depMs && x.id !== j.id && !x.cancelled) || null;
+  return js.find(x => x.depMs >= j.depMs && x.id !== j.id && !x.cancelled && !x.bus) || null;
 }
+
+/** When a journey arrived, or is expected to: actual, else forecast, else planned. */
+const arrivalMs = x => x.realArrMs ?? (x.expectedMin != null ? x.aimedArrMs + x.expectedMin * 60000 : x.aimedArrMs);
 
 /** For a cancelled train: how late you'd have arrived on the next one (minutes), or null. */
 export function effectiveDelay(j, next) {
   if (!next) return null;
-  const arr = next.realArrMs ?? (next.expectedMin != null ? next.aimedArrMs + next.expectedMin * 60000 : next.aimedArrMs);
-  return Math.round((arr - j.aimedArrMs) / 60000);
+  return Math.round((arrivalMs(next) - j.aimedArrMs) / 60000);
+}
+
+/* What Vy put in instead of a cancelled train: a replacement bus or extra train, or another train with the very
+   same planned departure, leaving at most 20 min before the planned departure and getting there no more than
+   `threshold` min after the planned arrival. Then there is nothing to claim. Only what Entur publishes is seen:
+   buses Vy doesn't publish are not, and such a trip stays claimable. */
+const REPLACE_EARLY = 20 * 60000;
+export function replacementFor(js, j, threshold = DEFAULT_THRESHOLD) {
+  if (!j.cancelled) return null;
+  return js.find(x => x.id !== j.id && !x.cancelled && (x.extra || x.bus || x.depMs === j.depMs)
+    && x.depMs >= j.depMs - REPLACE_EARLY && arrivalMs(x) <= j.aimedArrMs + threshold * 60000) || null;
 }
 
 export function nearUsual(j, times, window = DEFAULT_WINDOW) {

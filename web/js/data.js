@@ -11,12 +11,14 @@ const timed = (opts = {}) => ({ ...opts, signal: AbortSignal.timeout(TIMEOUT) })
 const JP = 'https://api.entur.io/journey-planner/v3/graphql';
 const LIVE_Q = `query($id: String!, $t: DateTime!, $range: Int!) {
   stopPlace(id: $id) {
-    estimatedCalls(startTime: $t, timeRange: $range, numberOfDepartures: 200,
-                   whiteListedModes: [rail], includeCancelledTrips: true) {
+    estimatedCalls(startTime: $t, timeRange: $range, numberOfDepartures: 200, includeCancelledTrips: true,
+                   filters: [{ select: [{ transportModes: [{ transportMode: rail },
+                     { transportMode: bus, transportSubModes: [railReplacementBus] }] }] }]) {
       aimedDepartureTime expectedDepartureTime actualDepartureTime cancellation realtime
       quay { publicCode }
+      datedServiceJourney { extraJourney }
       serviceJourney {
-        id line { publicCode }
+        id line { publicCode } transportMode isReplacement
         estimatedCalls {
           quay { stopPlace { id name parent { id name } } }
           aimedArrivalTime expectedArrivalTime actualArrivalTime cancellation realtime
