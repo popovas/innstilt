@@ -10,6 +10,9 @@ import { slides as introSlides, picture as introPicture, HELP } from './intro.js
 /* Android app test (Google Play closed test). Empty group link = the tester card stays hidden. */
 const TESTER_GROUP_URL = 'https://groups.google.com/g/innstilt-testere';  /* Android closed test: join, then opt in on Play */
 const TESTER_PLAY_URL = 'https://play.google.com/apps/testing/app.innstilt';
+/* true once the app is public on Google Play: the tester invitation becomes a plain "get it on Google Play" card */
+const PLAY_LIVE = false;
+const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=app.innstilt';
 const BUG_REPORTS = true;  /* "report a bug" in the footer while the apps are in testing; false hides it */
 const DONATE_URL = 'https://ko-fi.com/innstilt_team';  /* tips via Ko-fi (no phone number exposed, no requests); empty = hidden */
 const $ = sel => document.querySelector(sel);
@@ -18,7 +21,9 @@ const isTouch = () => matchMedia('(pointer: coarse)').matches;
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isAndroid = () => /Android/i.test(navigator.userAgent);
-const wantsTester = () => Boolean(TESTER_GROUP_URL) && isAndroid() && !data.NATIVE;
+const wantsTester = () => (PLAY_LIVE || Boolean(TESTER_GROUP_URL)) && isAndroid() && !data.NATIVE;
+/* Settings keeps the invitation for good (also on a computer: Play can install on the phone from there) */
+const offersAndroid = () => (PLAY_LIVE || Boolean(TESTER_GROUP_URL)) && !isIos() && !data.NATIVE;
 const wantsHomeScreen = () => isTouch() && !isStandalone() && !data.NATIVE;  /* not inside the Android app */
 
 /* Android/Chrome offers a real install dialog; keep its event so our own "Install" button can open it. */
@@ -700,6 +705,7 @@ function settingsExtrasHtml() {
       ${noTimes ? `<p class="notice">${esc(t('notifyNoTimes'))}</p>` : ''}
       <button type="button" class="link" id="notifyTest">${esc(t('notifyTest'))}</button>
     </section>` : ''}
+    ${offersAndroid() ? testerHtml() : ''}
     ${data.NATIVE ? '' : `<section class="card">
       <h2>${esc(t('bookmarkTitle'))}</h2>
       <p>${esc(t('bookmarkBody'))}</p>
@@ -758,6 +764,15 @@ function supportHtml() {
 
 /** Invitation to the Android app's closed test: join the Google Group, then opt in and install via Play. */
 function testerHtml(dismissable = false) {
+  const later = dismissable ? `<div class="actions"><button type="button" id="testerLater">${esc(t('testerNo'))}</button></div>` : '';
+  if (PLAY_LIVE) {
+    return `<section class="card testercard">
+      <h2>📱 ${esc(t('playTitle'))}</h2>
+      <p>${esc(t('playBody'))}</p>
+      <p class="center"><a class="button primary" href="${esc(PLAY_STORE_URL)}" target="_blank" rel="noopener noreferrer">${esc(t('playBtn'))}</a></p>
+      ${later}
+    </section>`;
+  }
   return `<section class="card testercard">
     <h2>📱 ${esc(t('testerTitle'))}</h2>
     <p>${esc(t('testerBody'))}</p>
@@ -766,7 +781,7 @@ function testerHtml(dismissable = false) {
       <li><a href="${esc(TESTER_PLAY_URL)}" target="_blank" rel="noopener noreferrer">${esc(t('testerStep2'))}</a></li>
     </ol>
     <p class="muted small">${esc(t('testerNote'))}</p>
-    ${dismissable ? `<div class="actions"><button type="button" id="testerLater">${esc(t('testerNo'))}</button></div>` : ''}
+    ${later}
   </section>`;
 }
 
