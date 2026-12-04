@@ -1,21 +1,14 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# R8 shrinks and renames the code in release builds. Kept as they are: what is found by name at runtime.
+# (Capacitor's own rules already keep every @CapacitorPlugin class and its @PluginMethod methods.)
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Methods JavaScript calls into a WebView (Capacitor's bridge, the in-app browser's Vy-form bridges)
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Background check: WorkManager creates it from its class name, also after an app update
+-keep class app.innstilt.TrainWatch { <init>(android.content.Context, androidx.work.WorkerParameters); }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Readable crash reports in Play Console (the mapping file travels inside the bundle)
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile

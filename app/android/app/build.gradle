@@ -36,8 +36,17 @@ android {
     buildTypes {
         release {
             if (keystoreProps['storeFile']) signingConfig signingConfigs.release
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        /* A release build (shrunk by R8) signed with the debug key, as a separate app "app.innstilt.check":
+           it installs next to the Play version, so the shrunk code can be tested without touching its data. */
+        check {
+            initWith release
+            applicationIdSuffix '.check'
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
         }
     }
 }
