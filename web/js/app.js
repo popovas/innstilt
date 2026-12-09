@@ -119,6 +119,29 @@ function saveFailBanner() {
 }
 store.onSaveFailed(saveFailBanner);
 
+/* Android app: Google Play has a newer version (for people with automatic updates off, or before Play gets to it).
+   Asked at start and when the app comes back to the screen, at most every 6 hours; the button opens Play's own
+   update screen, which installs it and restarts the app. Data stays (same app, same encrypted store). */
+const UPD = () => (data.NATIVE ? globalThis.Capacitor?.Plugins?.AppUpdate : null);
+let updAsked = 0;
+async function checkUpdate() {
+  if (!UPD() || Date.now() - updAsked < 6 * 3600000) return;
+  updAsked = Date.now();
+  let available = false;
+  try { ({ available } = await UPD().check()); } catch { /* older app without the plugin, or no Play */ }
+  const el = $('#update');
+  if (!available) { el.hidden = true; return; }
+  el.innerHTML = `🔄 ${esc(t('updateReady'))} <button type="button">${esc(t('updateBtn'))}</button>`;
+  el.querySelector('button').onclick = async () => {
+    let started = false;
+    try { ({ started } = await UPD().start()); } catch { /* ignore */ }
+    if (!started) location.href = PLAY_STORE_URL;  /* Play couldn't start it here: its store page has the button */
+  };
+  el.hidden = false;
+}
+checkUpdate();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+
 addEventListener('online', offlineBanner);
 addEventListener('offline', offlineBanner);
 

@@ -308,3 +308,5 @@ dialog.helpdlg .intro h1 { font-size: 20px; }
 .g-row > .muted { text-align: center; }
 .savefail { background: var(--red); color: #fff; font-weight: 600; }
 .savefail a { color: #fff; }
+.updatebar { background: var(--yellow); color: var(--ink); }
+.updatebar button { margin-left: 8px; padding: 2px 12px; font: inherit; font-weight: 600; border: 0; border-radius: 99px; background: var(--ink); color: var(--yellow); cursor: pointer; }
